@@ -1,0 +1,4 @@
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE EXTENSION IF NOT EXISTS unaccent;
+SELECT 'CREATE DATABASE app' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'app')\gexec
+SELECT 'CREATE DATABASE whatsapp' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'whatsapp')\gexec

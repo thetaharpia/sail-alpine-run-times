@@ -1,0 +1,133 @@
+# =============================================================================
+# Laravel Sail - Alpine (Desenvolvimento)
+# =============================================================================
+FROM node:24-alpine AS node
+
+# =============================================================================
+FROM php:8.5-cli-alpine
+
+LABEL maintainer="Pedro Viana"
+
+ARG WWWGROUP=1000
+ARG POSTGRES_VERSION=17
+
+WORKDIR /var/www/html
+
+ENV TZ=America/Sao_Paulo
+ENV SUPERVISOR_PHP_COMMAND="/usr/local/bin/php -d variables_order=EGPCS /var/www/html/artisan octane:start --server=swoole --host=0.0.0.0 --port=80"
+ENV SUPERVISOR_PHP_USER="sail"
+ENV PYTHONWARNINGS="ignore::UserWarning:supervisor.options"
+
+# Instalar helper para extensões PHP
+ADD --chmod=0755 https://github.com/mlocati/docker-php-extension-installer/releases/latest/download/install-php-extensions /usr/local/bin/
+
+# Timezone
+RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
+
+# Dependências do sistema
+RUN apk update && apk upgrade && \
+    apk add --no-cache \
+    bash \
+    su-exec \
+    curl \
+    wget \
+    ca-certificates \
+    zip \
+    unzip \
+    git \
+    supervisor \
+    sqlite \
+    libcap \
+    shadow \
+    tzdata \
+    procps \
+    ncdu \
+    screen \
+    nano \
+    python3 \
+    py3-pip \
+    py3-setuptools \
+    libsodium-dev \
+    brotli \
+    librsvg \
+    ffmpeg
+
+# Extensões PHP (mesmo conjunto da produção + xdebug/pcov para dev)
+RUN install-php-extensions \
+    bcmath \
+    bz2 \
+    exif \
+    excimer \
+    gd \
+    igbinary \
+    intl \
+    ldap \
+    mbstring \
+    memcached \
+    opcache \
+    pcntl \
+    pcov \
+    pdo_pgsql \
+    pgsql \
+    redis \
+    sockets \
+    swoole \
+    uv \
+    vips \
+    xdebug \
+    zip && \
+    docker-php-source delete && \
+    rm -rf /var/cache/apk/* /tmp/* /var/tmp/*
+
+# Xdebug config (desabilitado por padrão)
+RUN echo -e "xdebug.mode=off\n\
+xdebug.client_host=host.docker.internal\n\
+xdebug.client_port=9003\n\
+xdebug.start_with_request=yes" > /usr/local/etc/php/conf.d/99-xdebug.ini
+
+# PostgreSQL Client
+RUN apk add --no-cache postgresql${POSTGRES_VERSION}-client || apk add --no-cache postgresql16-client
+
+# Composer
+COPY --from=composer:latest /usr/bin/composer /usr/bin/composer
+
+# Node.js (do stage 1)
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+
+# Capabilities para bind em portas baixas
+RUN setcap "cap_net_bind_service=+ep" /usr/local/bin/php
+
+# Usuário sail + git safe directory
+RUN addgroup -g $WWWGROUP sail \
+    && adduser -D -s /bin/bash -G sail -u 1337 sail \
+    && git config --global --add safe.directory /var/www/html \
+    && su sail -c "git config --global --add safe.directory /var/www/html"
+
+# PHP Config - Opcache otimizado para Octane
+RUN echo -e "opcache.enable=1\n\
+opcache.memory_consumption=256\n\
+opcache.interned_strings_buffer=64\n\
+opcache.max_accelerated_files=30000\n\
+opcache.validate_timestamps=1\n\
+opcache.save_comments=1\n\
+opcache.jit=1255\n\
+opcache.jit_buffer_size=256M" > /usr/local/etc/php/conf.d/opcache.ini
+
+RUN echo -e "memory_limit=512M\n\
+upload_max_filesize=100M\n\
+post_max_size=100M\n\
+max_execution_time=60" > /usr/local/etc/php/conf.d/sail.ini
+
+# Diretório de logs do supervisor
+RUN mkdir -p /var/log/supervisor
+
+COPY start-container /usr/local/bin/start-container
+COPY supervisord.conf /etc/supervisor/conf.d/supervisord.conf
+RUN chmod +x /usr/local/bin/start-container
+
+EXPOSE 80/tcp
+
+ENTRYPOINT ["start-container"]

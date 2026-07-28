@@ -1,5 +1,5 @@
 # =============================================================================
-# Laravel Sail - Alpine (Desenvolvimento)
+# Laravel Sail - Alpine (PHP 8.4 / FrankenPHP)
 # =============================================================================
 FROM node:24-alpine AS node
 
@@ -11,20 +11,30 @@ LABEL maintainer="Pedro Viana"
 ARG WWWGROUP=1000
 ARG POSTGRES_VERSION=17
 
+# Toggles used to build the tag matrix (see scripts/build-and-push.sh)
+ARG WITH_OCTANE=true
+ARG WITH_CHROMEDRIVER=false
+ARG WITH_GECKODRIVER=false
+
 WORKDIR /var/www/html
 
 ENV TZ=America/Sao_Paulo
-ENV SUPERVISOR_PHP_COMMAND="/usr/local/bin/php -d variables_order=EGPCS /var/www/html/artisan octane:start --server=frankenphp --host=0.0.0.0 --port=80 --admin-port=2019"
 ENV SUPERVISOR_PHP_USER="sail"
 ENV PYTHONWARNINGS="ignore::UserWarning:supervisor.options"
 
+# SUPERVISOR_PHP_COMMAND depends on WITH_OCTANE, and ENV can't branch on an ARG,
+# so the resolved command is baked into a file that start-container loads as the
+# default, letting docker-compose still override SUPERVISOR_PHP_COMMAND if set.
+# With WITH_OCTANE=false, FrankenPHP is skipped and the plain php built-in server
+# runs instead (no worker mode).
+RUN if [ "$WITH_OCTANE" = "true" ]; then \
+        echo -n "/usr/local/bin/php -d variables_order=EGPCS /var/www/html/artisan octane:start --server=frankenphp --host=0.0.0.0 --port=80 --admin-port=2019" > /usr/local/etc/default-php-command; \
+    else \
+        echo -n "/usr/local/bin/php -d variables_order=EGPCS /var/www/html/artisan serve --host=0.0.0.0 --port=80" > /usr/local/etc/default-php-command; \
+    fi
+
 # Instalar helper para extensões PHP
 ADD --chmod=0755 https://github.com/mlocati/docker-php-extension-installer/releases/latest/download/install-php-extensions /usr/local/bin/
-
-# Install FrankenPHP
-RUN curl https://frankenphp.dev/install.sh | sh \
-    && mv frankenphp /usr/local/bin/ \
-    && chmod +x /usr/local/bin/frankenphp
 
 # Timezone
 RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
@@ -56,6 +66,7 @@ RUN apk update && apk upgrade && \
     brotli \
     librsvg \
     ffmpeg \
+    libstdc++ \
     # Build tools for native dependencies
     build-base \
     gcc \
@@ -63,6 +74,22 @@ RUN apk update && apk upgrade && \
     make \
     libc-dev
 
+# Install FrankenPHP (só quando WITH_OCTANE=true; precisa de libstdc++ acima, já
+# que o binário é linkado contra glibc e roda via gcompat/libstdc++ sob musl)
+RUN if [ "$WITH_OCTANE" = "true" ]; then \
+        curl https://frankenphp.dev/install.sh | sh; \
+    fi
+
+# Chromedriver (Dusk / Pest browser testing)
+RUN if [ "$WITH_CHROMEDRIVER" = "true" ]; then \
+        apk add --no-cache chromium chromium-chromedriver; \
+    fi
+
+# Geckodriver (Dusk / Pest browser testing on Firefox)
+RUN if [ "$WITH_GECKODRIVER" = "true" ]; then \
+        apk add --no-cache firefox-esr geckodriver \
+        && ln -s /usr/bin/firefox-esr /usr/bin/firefox; \
+    fi
 
 # Extensões PHP (mesmo conjunto da produção + xdebug/pcov para dev)
 RUN install-php-extensions \
@@ -108,10 +135,17 @@ COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 
+# pnpm (instalado via npm)
+RUN npm install -g pnpm
+
 # Capabilities para bind em portas baixas
 RUN setcap "cap_net_bind_service=+ep" /usr/local/bin/php
 
-RUN addgroup -g $WWWGROUP sail \
+# Usuário sail + git safe directory
+# (o gid alvo pode colidir com um grupo já existente na imagem base, ex.: dialout=20)
+RUN existing_group="$(getent group $WWWGROUP | cut -d: -f1)"; \
+    if [ -n "$existing_group" ]; then delgroup "$existing_group"; fi \
+    && addgroup -g $WWWGROUP sail \
     && adduser -D -s /bin/bash -G sail -u 1337 sail \
     && addgroup sail root \
     && git config --global --add safe.directory /var/www/html \

@@ -15,6 +15,10 @@ fi
 
 chmod -R ugo+rw /.composer
 
+if [ -z "$SUPERVISOR_PHP_COMMAND" ] && [ -f /usr/local/etc/default-php-command ]; then
+    export SUPERVISOR_PHP_COMMAND="$(cat /usr/local/etc/default-php-command)"
+fi
+
 # Garantir git safe directory para o usuário atual
 git config --global --add safe.directory /var/www/html 2>/dev/null || true
 

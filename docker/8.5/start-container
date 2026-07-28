@@ -22,6 +22,10 @@ fi
 
 chmod -R ugo+rw /.composer
 
+if [ -z "$SUPERVISOR_PHP_COMMAND" ] && [ -f /usr/local/etc/default-php-command ]; then
+    export SUPERVISOR_PHP_COMMAND="$(cat /usr/local/etc/default-php-command)"
+fi
+
 if [ $# -gt 0 ]; then
     if [ "$SUPERVISOR_PHP_USER" = "root" ]; then
         exec "$@"

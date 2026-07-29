@@ -77,11 +77,27 @@ RUN if [ "$WITH_GECKODRIVER" = "true" ]; then \
     fi
 
 # Extensões PHP (swoole só entra quando WITH_OCTANE=true)
-RUN EXT="bcmath bz2 exif excimer gd igbinary intl ldap mbstring memcached opcache pcntl pcov pdo_pgsql pgsql redis sockets uv vips xdebug zip"; \
+# vips fica fora do install-php-extensions: o REST da pecl.php.net vive quebrado
+# pra esse pacote ("does not have REST dependency information available"), então
+# compilamos direto do tarball abaixo.
+RUN EXT="bcmath bz2 exif excimer gd igbinary intl ldap mbstring memcached opcache pcntl pcov pdo_pgsql pgsql redis sockets uv xdebug zip"; \
     if [ "$WITH_OCTANE" = "true" ]; then EXT="$EXT swoole"; fi; \
-    install-php-extensions $EXT && \
-    docker-php-source delete && \
-    rm -rf /var/cache/apk/* /tmp/* /var/tmp/*
+    install-php-extensions $EXT
+
+# vips (build manual, ver comentário acima)
+ARG VIPS_PECL_VERSION=1.0.13
+RUN apk add --no-cache vips \
+    && apk add --no-cache --virtual .vips-build-deps $PHPIZE_DEPS vips-dev \
+    && docker-php-source extract \
+    && curl -fsSL "https://pecl.php.net/get/vips-${VIPS_PECL_VERSION}.tgz" -o /tmp/vips.tgz \
+    && mkdir -p /tmp/vips \
+    && tar -xzf /tmp/vips.tgz -C /tmp/vips --strip-components=1 \
+    && ( cd /tmp/vips && phpize && ./configure && make -j"$(nproc)" && make install ) \
+    && docker-php-ext-enable vips \
+    && apk del .vips-build-deps \
+    && rm -rf /tmp/vips /tmp/vips.tgz \
+    && docker-php-source delete \
+    && rm -rf /var/cache/apk/* /tmp/* /var/tmp/*
 
 # Xdebug config (desabilitado por padrão)
 RUN echo -e "xdebug.mode=off\n\

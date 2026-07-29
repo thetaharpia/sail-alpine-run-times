@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+
+set -e
+
+if [ -n "$WWWUSER" ]; then
+    usermod -u "$WWWUSER" www-data 2>/dev/null || true
+fi
+
+if [ "${RUN_MIGRATIONS:-false}" = "true" ]; then
+    if [ -f /var/www/html/artisan ]; then
+        echo "RUN_MIGRATIONS=true, running artisan migrate --force..."
+        php /var/www/html/artisan migrate --force
+    else
+        echo "RUN_MIGRATIONS=true but /var/www/html/artisan not found, skipping." >&2
+    fi
+fi
+
+if [ -z "$SUPERVISOR_APP_COMMAND" ] && [ -f /usr/local/etc/default-app-command ]; then
+    export SUPERVISOR_APP_COMMAND="$(cat /usr/local/etc/default-app-command)"
+fi
+
+if [ $# -gt 0 ]; then
+    exec "$@"
+else
+    exec /usr/bin/supervisord -c /etc/supervisor/conf.d/supervisord.conf
+fi
